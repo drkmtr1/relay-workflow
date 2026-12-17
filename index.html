@@ -898,6 +898,78 @@
           display: none;
         }
       }
+      #triage {
+        display: flex;
+        align-items: stretch;
+        gap: 10px;
+        margin-top: 16px;
+        flex-wrap: wrap;
+      }
+      #triage button {
+        flex: 1 1 165px;
+        display: grid;
+        grid-template-columns: 1fr auto;
+        text-align: left;
+        gap: 6px 10px;
+        align-items: center;
+        min-width: 0;
+        background: #1c2121;
+        border-color: #353d3d;
+        font-weight: 500;
+        padding: 12px 16px;
+        overflow-wrap: anywhere;
+      }
+      #triage button:hover,
+      #triage button[aria-pressed="true"] {
+        border-color: var(--amber);
+        background: #31291e;
+      }
+      #triage button:first-child {
+        background: transparent;
+        border-color: transparent;
+        padding-left: 0;
+      }
+      #triage button:first-child:hover,
+      #triage button:first-child[aria-pressed="true"] {
+        color: var(--amber);
+      }
+      #triage .value {
+        font-size: 20px;
+        color: var(--amber);
+        letter-spacing: -0.6px;
+        grid-column: 1/-1;
+        line-height: 1.1;
+      }
+      #triage .count {
+        color: var(--quiet);
+        font-size: 13px;
+      }
+      #triage [data-category="Review"] .value {
+        font-size: 24px;
+      }
+      #triage small {
+        font-size: 12px;
+        letter-spacing: normal;
+      }
+      @media (max-width: 840px) {
+        #triage {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 8px;
+        }
+        #triage button {
+          font-size: 13px;
+          padding: 10px;
+          gap: 6px;
+        }
+        #triage .value,
+        #triage [data-category="Review"] .value {
+          font-size: 17px;
+        }
+        #triage .count {
+          font-size: 12px;
+        }
+      }
     </style>
   </head>
   <body>
@@ -967,7 +1039,8 @@
           ></button>
         </div>
       </div>
-      <div class="panels">
+      <section id="triage" aria-label="Review breakdown"></section
+      ><div class="panels">
         <article
           ><div class="controls row between"
             ><h2>Run results</h2><div class="tabs" id="tabs" aria-label="Filter results"></div
@@ -1237,6 +1310,7 @@ R-1031,Summit Studio,1280,paid`;
           restoredFrom,
         });
         if (snapshots.length > 20) snapshots.pop();
+        renderBreakdown();
         show("All");
       }
       function reset() {
@@ -1251,16 +1325,64 @@ R-1031,Summit Studio,1280,paid`;
       }
       const badge = (r) =>
         '<span class="badge ' + (r.route === "Review" ? "amber" : "mint") + '">' + r.route + "</span>";
+      // One bucket per held row, so the breakdown reconciles even when both rules fire.
+      function holdType(row) {
+        if (row.errors.length) return "Invalid";
+        if (row.reasons.length === 2) return "Both";
+        if (row.route === "Review") return row.value >= config.limit ? "Threshold" : "Unpaid";
+        return null;
+      }
+      const categoryNames = {
+        Review: "Held for review",
+        Threshold: "At or above limit",
+        Unpaid: "Unpaid",
+        Both: "Limit + unpaid",
+        Invalid: "Invalid data",
+      };
+      function totals(rows) {
+        return {
+          count: rows.length,
+          missing: rows.filter((r) => r.value === null).length,
+          amount: rows.reduce((sum, r) => sum + (r.value ?? 0), 0),
+        };
+      }
+      function renderBreakdown() {
+        const target = $("triage");
+        target.replaceChildren();
+        for (const [key, label] of Object.entries(categoryNames)) {
+          const { count, missing, amount } = totals(queue(key));
+          if (!count) continue;
+          const button = document.createElement("button");
+          button.dataset.category = key;
+          button.innerHTML =
+            "<span>" +
+            label +
+            '</span><span class="count">' +
+            count +
+            ' ↗</span><span class="value">' +
+            (missing === count
+              ? "Unpriced"
+              : money(amount) + (missing ? " <small>+ " + missing + " unpriced</small>" : "")) +
+            "</span>";
+          button.onclick = () => {
+            show(key);
+            $("records").querySelector("button")?.focus({ preventScroll: true });
+            $("tabs").closest("article").scrollIntoView({ block: "start" });
+          };
+          target.append(button);
+        }
+        target.hidden = !target.childElementCount;
+      }
       function queue(which) {
-        return results.filter(
-          (r) => which === "All" || r.route === which || (which === "Invalid" && r.errors.length),
-        );
+        return results.filter((r) => which === "All" || r.route === which || holdType(r) === which);
       }
       function show(which) {
         filter = which;
+        $("triage")
+          .querySelectorAll("button")
+          .forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.category === which)));
         const view = queue(which);
-        const missing = view.filter((r) => r.value === null).length;
-        const total = view.reduce((sum, r) => sum + (r.value ?? 0), 0);
+        const { missing, amount: total } = totals(view);
         $("queueSummary").textContent =
           view.length +
           " order" +

@@ -22,6 +22,25 @@ def csv_rows(page):
     return list(csv.DictReader(StringIO(download(page, "#downloadCSV"))))
 
 
+def check_triage(page):
+    assert "$7,680" in page.inner_text("#triage")
+    page.click('[data-category="Threshold"]')
+    assert [r["order_id"] for r in csv_rows(page)] == ["R-1048", "R-1042"]
+    assert "$5,940" in page.inner_text("#queueSummary")
+    page.click('[data-category="Unpaid"]')
+    assert "R-1046" in page.inner_text("#trace")
+    page.click('[data-category="Invalid"]')
+    assert "R-1040" in page.inner_text("#trace")
+    page.click("#source")
+    page.fill("#csv", HEADER + "A,One,2500,unpaid\nB,Two,3000,paid\nC,Three,45,unpaid")
+    page.click("#apply")
+    assert "$5,545" in page.inner_text("#triage")
+    for category, order in (("Both", "A"), ("Threshold", "B"), ("Unpaid", "C")):
+        page.click(f'[data-category="{category}"]')
+        assert [r["order_id"] for r in csv_rows(page)] == [order]
+    page.reload()
+
+
 def check_policy(page):
     assert page.inner_text("#good") == "14"
     assert page.inner_text("#bad") == "4"
@@ -149,6 +168,7 @@ def main():
             from PIL import Image
 
             Image.open(BytesIO(page.screenshot())).save(ROOT / "preview.webp", quality=92)
+        check_triage(page)
         check_policy(page)
         custom = check_import(page)
         check_history(page, custom)
