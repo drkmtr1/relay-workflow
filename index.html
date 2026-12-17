@@ -970,6 +970,49 @@
           font-size: 12px;
         }
       }
+      .repairGrid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        column-gap: 12px;
+      }
+      .repairGrid label {
+        margin: 6px 0;
+        min-width: 0;
+      }
+      .repairGrid textarea {
+        min-height: 0;
+        height: 50px;
+        resize: vertical;
+      }
+      #changes {
+        margin: 15px 0;
+        background: var(--bg);
+        border-radius: 10px;
+        padding: 15px;
+        overflow-wrap: anywhere;
+      }
+      #changes p {
+        margin: 6px 0;
+      }
+      #repairForm .row.between {
+        justify-content: space-between;
+      }
+      #fix {
+        color: var(--mint);
+        margin-top: 10px;
+      }
+      @media (max-width: 500px) {
+        .repairGrid {
+          grid-template-columns: 1fr;
+        }
+        .repairGrid input,
+        .repairGrid select,
+        .repairGrid textarea {
+          font-size: 16px;
+          padding: 8px;
+          height: 42px;
+        }
+      }
     </style>
   </head>
   <body>
@@ -1067,6 +1110,29 @@
         sample.</footer
       >
     </main>
+    <dialog id="repair" aria-labelledby="repairTitle">
+      <form id="repairForm">
+        <h2 id="repairTitle">Correct order</h2>
+        <p>Use verified values only. This edits a local copy and reruns the active rules.</p>
+        <div class="repairGrid">
+          <label>Order ID<textarea id="repair-id" rows="1" autocomplete="off"></textarea></label>
+          <label>Customer<textarea id="repair-customer" rows="1" autocomplete="off"></textarea></label>
+          <label>Amount (USD)<input id="repair-amount" inputmode="decimal" autocomplete="off" /></label>
+          <label
+            >Payment<select id="repair-payment"
+              ><option value="">Choose status</option
+              ><option value="paid">Paid</option
+              ><option value="unpaid">Unpaid</option></select
+            ></label
+          >
+        </div>
+        <div id="changes" role="status"></div>
+        <div class="row"
+          ><button id="cancelFix" type="button">Cancel</button
+          ><button class="primary" id="saveFix">Correct and run</button></div
+        >
+      </form>
+    </dialog>
     <dialog id="historyDlg" aria-labelledby="historyTitle">
       <div class="row between"
         ><h2 id="historyTitle">Run history</h2><button class="compact" id="closeHistory">Close</button></div
@@ -1183,7 +1249,8 @@ R-1031,Summit Studio,1280,paid`;
         const [d, p = ""] = value.split(".");
         return Number(d) * 100 + Number(p.padEnd(2, "0"));
       }
-      function parseCSV(text) {
+      function parseCSV(text, ranges = null) {
+        let start = 0;
         if (new Blob([text]).size > 262144) throw Error("Batch exceeds 256 KiB.");
         text = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
         const rows = [];
@@ -1205,6 +1272,7 @@ R-1031,Summit Studio,1280,paid`;
           } else if (ch === "," || ch === "\n") {
             if (!row.length && !field.trim() && !closed && ch === "\n") {
               field = "";
+              start = i + 1;
               continue;
             }
             row.push(field.trim());
@@ -1214,6 +1282,8 @@ R-1031,Summit Studio,1280,paid`;
             if (ch === "\n") {
               if (row.length !== 4)
                 throw Error("Expected four columns at record " + (rows.length + 1) + ".");
+              if (ranges && rows.length) ranges.push([start, i]);
+              start = i + 1;
               rows.push(row);
               row = [];
               if (rows.length > 501) throw Error("Limit the batch to 500 orders.");
@@ -1263,7 +1333,13 @@ R-1031,Summit Studio,1280,paid`;
       }
       let raw, config, results, runNumber, filter, mode, lastReport;
       const snapshots = [];
-      function execute(text, rules, message, restoredFrom = null) {
+      function execute(
+        text,
+        rules,
+        message,
+        restoredFrom = null,
+        corrections = text === raw ? lastReport.corrections : [],
+      ) {
         const rows = parseCSV(text);
         const next = route(rows, rules);
         const changed = text === raw ? next.filter((r, i) => r.route !== results[i].route).length : null;
@@ -1275,6 +1351,7 @@ R-1031,Summit Studio,1280,paid`;
           run: runNumber,
           executedAt: new Date().toISOString(),
           restoredFrom,
+          corrections,
           currency: "USD",
           thresholdCents: config.limit,
           requirePaid: config.paid,
@@ -1308,6 +1385,7 @@ R-1031,Summit Studio,1280,paid`;
           dispatch: count,
           review: results.length - count,
           restoredFrom,
+          corrections,
         });
         if (snapshots.length > 20) snapshots.pop();
         renderBreakdown();
@@ -1319,6 +1397,9 @@ R-1031,Summit Studio,1280,paid`;
         $("csv").value = "";
         $("file").value = "";
         $("impactList").replaceChildren();
+        editing = null;
+        $("repairForm").reset();
+        $("changes").replaceChildren();
         raw = null;
         runNumber = 0;
         execute(sample, { limit: 250000, paid: true }, "");
@@ -1493,10 +1574,131 @@ R-1031,Summit Studio,1280,paid`;
                 reason ? "warn" : "tick",
               )) +
           (r.route === "Review"
-            ? step("Held for review", reason || "Correct the CSV and run again.", "warn")
+            ? step("Held for review", reason || "Correct the record and run again.", "warn")
             : step("Ready for dispatch", "Passed validation and routing rules.")) +
           "</div>";
+        if (r.route === "Review") {
+          const fix = document.createElement("button");
+          fix.id = "fix";
+          fix.className = "compact";
+          fix.textContent = "Correct order";
+          fix.onclick = () => editRecord(r);
+          $("trace").querySelector(".steps").before(fix);
+        }
+        const changes = lastReport.corrections.filter((c) => c.record === r.record);
+        if (changes.length) {
+          const audit = document.createElement("details");
+          audit.innerHTML =
+            "<summary>Correction history (" +
+            changes.length +
+            ")</summary>" +
+            changes.map((c) => "<p>Run " + c.run + " · " + changeText(c) + "</p>").join("");
+          $("trace").append(audit);
+        }
       }
+      const fields = { id: "Order ID", customer: "Customer", amount: "Amount", payment: "Payment" };
+      let editing;
+      function changeText(c) {
+        return Object.entries(fields)
+          .filter(([k]) => c.before[k] !== c.after[k])
+          .map(
+            ([k, label]) =>
+              label + " · " + esc(c.before[k] || "Missing") + " → " + esc(c.after[k] || "Missing"),
+          )
+          .join("<br>");
+      }
+      function editRecord(row) {
+        editing = row;
+        $("repairTitle").textContent = "Correct order · Record " + row.record;
+        for (const key in fields) $("repair-" + key).value = row[key];
+        previewFix();
+        $("repair").showModal();
+        $("repair").scrollTop = 0;
+      }
+      function previewFix() {
+        $("saveFix").disabled = true;
+        try {
+          const index = editing.record - 1;
+          const next = Object.fromEntries(
+            Object.keys(fields).map((k) => [k, $("repair-" + k).value.trim()]),
+          );
+          const normalized = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+          const ranges = [];
+          parseCSV(normalized, ranges);
+          const [start, end] = ranges[index];
+          const replacement = Object.values(next)
+            .map((v) => '"' + v.replaceAll('"', '""') + '"')
+            .join(",");
+          const text = normalized.slice(0, start) + replacement + normalized.slice(end);
+          const projected = route(parseCSV(text), config);
+          const after = projected[index];
+          if (after.errors.length) throw Error(after.errors.join(" · "));
+          const related = projected
+            .filter(
+              (r, i) =>
+                i !== index &&
+                (results[i].route !== r.route || results[i].errors.join() !== r.errors.join()),
+            )
+            .map((r) => ({ record: r.record, id: r.id, from: results[r.record - 1].route, to: r.route }));
+          const change = {
+            record: editing.record,
+            run: runNumber + 1,
+            sourceRun: runNumber,
+            before: editing,
+            after,
+            related,
+          };
+          if (!changeText(change)) throw Error("Change at least one field to preview the new route.");
+          $("changes").innerHTML =
+            '<div class="row between"><strong>Preview</strong><span>' +
+            badge(editing) +
+            " → " +
+            badge(after) +
+            "</span></div><p>" +
+            changeText(change) +
+            "</p><small>" +
+            esc(after.reasons.join(" · ") || "Passed validation and routing rules.") +
+            "</small>" +
+            related
+              .map(
+                (r) =>
+                  '<p class="amber">Also rechecked record ' +
+                  r.record +
+                  " · " +
+                  esc(r.id) +
+                  " · " +
+                  r.from +
+                  " → " +
+                  r.to +
+                  "</p>",
+              )
+              .join("");
+          $("saveFix").disabled = false;
+          return { text, change };
+        } catch (err) {
+          $("changes").textContent = err.message;
+          return null;
+        }
+      }
+      $("repairForm").oninput = previewFix;
+      $("cancelFix").onclick = () => $("repair").close();
+      $("repairForm").onsubmit = (e) => {
+        e.preventDefault();
+        const draft = previewFix();
+        if (!draft) return;
+        const { text, change } = draft;
+        execute(
+          text,
+          config,
+          "Corrected record " + change.record + " · " + change.before.route + " → " + change.after.route,
+          null,
+          [...lastReport.corrections, change],
+        );
+        $("repair").close();
+        inspect(results[change.record - 1]);
+        $("records").querySelector(".active")?.scrollIntoView({ block: "nearest" });
+        if (innerWidth <= 1040) $("trace").focus();
+      };
       function previewRules() {
         const limit = cents($("limit").value.trim());
         $("apply").disabled = !limit;
@@ -1579,6 +1781,11 @@ R-1031,Summit Studio,1280,paid`;
             " limit · Payment " +
             (rules.paid ? "required" : "optional") +
             "</small>";
+          if (snapshot.corrections.length) {
+            const note = document.createElement("small");
+            note.textContent = "Last correction · record " + snapshot.corrections.at(-1).record;
+            info.append(note);
+          }
           row.append(info);
           const action = document.createElement("button");
           action.className = "compact";
@@ -1586,7 +1793,7 @@ R-1031,Summit Studio,1280,paid`;
           action.disabled = run === runNumber;
           action.setAttribute("aria-label", action.textContent + " run " + run);
           action.onclick = () => {
-            execute(text, rules, "Restored run " + run, run);
+            execute(text, rules, "Restored run " + run, run, snapshot.corrections);
             $("historyDlg").close();
           };
           row.append(action);

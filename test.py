@@ -41,6 +41,45 @@ def check_triage(page):
     page.reload()
 
 
+def check_fix(page):
+    page.click('[data-category="Invalid"]')
+    page.click("#fix")
+    page.fill("#repair-amount", "-1")
+    assert page.is_disabled("#saveFix")
+    page.fill("#repair-amount", "450")
+    assert page.locator("#changes .badge").all_inner_texts() == ["Review", "Dispatch"]
+    page.click("#cancelFix")
+    assert page.inner_text("#bad") == "4"
+    page.click("#fix")
+    page.fill("#repair-amount", "450")
+    page.click("#saveFix")
+    assert page.inner_text("#bad") == "3"
+    assert "R-1040" in page.inner_text("#trace")
+    page.click("#run")
+    report = json.loads(download(page, "#export"))
+    correction = report["corrections"][0]
+    assert correction["before"]["amount"] == ""
+    assert correction["after"]["amount"] == "450"
+    page.click("#history")
+    page.get_by_role("button", name="Restore run 1", exact=True).click()
+    assert json.loads(download(page, "#export"))["corrections"] == []
+    page.click("#source")
+    page.fill("#csv", HEADER + 'a,"Test, Inc.",10,paid\n\na,Test,11,paid\nb,"A\nB",12,paid')
+    page.click("#apply")
+    page.click("#fix")
+    page.fill("#repair-id", "b")
+    assert page.is_disabled("#saveFix")
+    page.fill("#repair-id", "d")
+    assert "Also rechecked record 2" in page.inner_text("#changes")
+    page.click("#saveFix")
+    corrected = json.loads(download(page, "#export"))
+    assert corrected["orders"][2]["customer"] == "A\nB"
+    assert corrected["orders"][0]["customer"] == "Test, Inc."
+    assert corrected["corrections"][0]["related"][0]["to"] == "Dispatch"
+    assert page.inner_text("#bad") == "0"
+    page.reload()
+
+
 def check_policy(page):
     assert page.inner_text("#good") == "14"
     assert page.inner_text("#bad") == "4"
@@ -169,6 +208,7 @@ def main():
 
             Image.open(BytesIO(page.screenshot())).save(ROOT / "preview.webp", quality=92)
         check_triage(page)
+        check_fix(page)
         check_policy(page)
         custom = check_import(page)
         check_history(page, custom)
