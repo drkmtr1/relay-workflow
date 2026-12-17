@@ -762,6 +762,142 @@
           padding: 6px 9px;
         }
       }
+
+      .compact {
+        font-size: 13px;
+        padding: 7px 10px;
+        gap: 7px;
+      }
+      .compact svg {
+        width: 15px;
+        height: 15px;
+      }
+      .controls {
+        padding-bottom: 13px;
+      }
+      .results-tools {
+        padding: 0 22px 16px;
+        gap: 8px;
+      }
+      #queueSummary {
+        font-size: 13px;
+      }
+      #impact {
+        background: #0f1517;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 14px;
+      }
+      #impact p {
+        margin: 5px 0 0;
+        font-size: 14px;
+      }
+      #impactList {
+        max-height: 23vh;
+        overflow: auto;
+        margin-top: 12px;
+      }
+      #impactList:empty {
+        display: none;
+      }
+      .diff,
+      .snapshot {
+        border-top: 1px solid var(--line);
+        padding: 12px 0;
+        overflow-wrap: anywhere;
+        gap: 8px;
+      }
+      .diff .row {
+        gap: 5px;
+      }
+      .diff:last-child {
+        padding-bottom: 0;
+      }
+      .diff strong,
+      .snapshot strong {
+        font-weight: 550;
+      }
+      .diff small,
+      .snapshot small {
+        display: block;
+        margin-top: 2px;
+      }
+      .snapshot {
+        padding: 16px 0;
+      }
+      .snapshot .label {
+        display: block;
+        margin-bottom: 4px;
+      }
+      .snapshot div {
+        min-width: 0;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      #historyDlg .row.between {
+        justify-content: space-between;
+      }
+      #historyDlg p {
+        font-size: 14px;
+      }
+      @media (max-width: 600px) {
+        .results-tools {
+          padding: 0 15px 12px;
+        }
+        .title > .row {
+          gap: 6px;
+        }
+        .title button {
+          font-size: 13px;
+          gap: 5px;
+          padding: 11px 5px;
+        }
+        .title button svg {
+          width: 15px;
+          height: 15px;
+        }
+        .tabs {
+          width: 100%;
+        }
+        .tabs button {
+          flex: auto;
+          padding: 6px 4px;
+        }
+        dialog {
+          padding: 16px;
+        }
+        dialog .row {
+          gap: 7px;
+        }
+        dialog button {
+          padding: 10px 12px;
+        }
+        #queueSummary {
+          max-width: 52%;
+        }
+      }
+      @media (max-width: 365px) {
+        .title button svg {
+          display: none;
+        }
+        header button {
+          font-size: 12px;
+          padding: 6px 5px;
+        }
+      }
+      .diff.row.between {
+        justify-content: space-between;
+      }
+      .diff > small {
+        width: 100%;
+      }
+      @media (max-width: 820px) {
+        .node > .row > span:last-child {
+          display: none;
+        }
+      }
     </style>
   </head>
   <body>
@@ -776,7 +912,7 @@
         >
         <div class="row"
           ><button id="reset" class="ghost"><span data-icon="reset"></span>Reset demo</button
-          ><button id="export"><span data-icon="download"></span>Export run</button></div
+          ><button id="export"><span data-icon="download"></span>Run JSON</button></div
         >
       </div></header
     >
@@ -784,6 +920,7 @@
       <div class="row between title">
         <div><h1>Order routing</h1><p id="summary"></p></div>
         <div class="row"
+          ><button id="history" class="ghost"><span data-icon="clock"></span>History</button
           ><button id="edit"><span data-icon="sliders"></span>Edit rules</button
           ><button class="primary" id="run"><span data-icon="play"></span>Run batch</button></div
         >
@@ -835,6 +972,12 @@
           ><div class="controls row between"
             ><h2>Run results</h2><div class="tabs" id="tabs" aria-label="Filter results"></div
           ></div>
+          <div class="row between results-tools"
+            ><p id="queueSummary" aria-live="polite"></p
+            ><button id="downloadCSV" class="compact"
+              ><span data-icon="download"></span><span id="csvLabel">All CSV</span></button
+            ></div
+          >
           <div class="scroll"
             ><table
               ><thead
@@ -851,7 +994,17 @@
         sample.</footer
       >
     </main>
-    <dialog id="editor"
+    <dialog id="historyDlg" aria-labelledby="historyTitle">
+      <div class="row between"
+        ><h2 id="historyTitle">Run history</h2><button class="compact" id="closeHistory">Close</button></div
+      >
+      <p
+        >Restore a batch and its rules as a new run. The last 20 runs stay in this tab until reset or
+        reload.</p
+      >
+      <div id="snapshots"></div>
+    </dialog>
+    <dialog id="editor" aria-labelledby="dialogTitle"
       ><form id="form">
         <h2 id="dialogTitle"></h2>
         <div id="rules">
@@ -866,6 +1019,10 @@
               ><option value="all">Allow unpaid orders in dispatch</option></select
             ></label
           >
+          <section id="impact" aria-label="Policy preview">
+            <div id="impactSummary" role="status"></div>
+            <div id="impactList"></div>
+          </section>
         </div>
         <div id="inputBox"
           ><p
@@ -891,6 +1048,7 @@
       "use strict";
       const $ = (id) => document.getElementById(id);
       const paths = {
+        clock: "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 7v5l4 2",
         download: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
         upload: "M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5",
         fork: "M4 12h4c5 0 3-7 8-7h5m-3-3 3 3-3 3M8 12c5 0 3 7 8 7h5m-3-3 3 3-3 3",
@@ -1031,7 +1189,8 @@ R-1031,Summit Studio,1280,paid`;
         });
       }
       let raw, config, results, runNumber, filter, mode, lastReport;
-      function execute(text, rules, message) {
+      const snapshots = [];
+      function execute(text, rules, message, restoredFrom = null) {
         const rows = parseCSV(text);
         const next = route(rows, rules);
         const changed = text === raw ? next.filter((r, i) => r.route !== results[i].route).length : null;
@@ -1042,6 +1201,7 @@ R-1031,Summit Studio,1280,paid`;
         lastReport = {
           run: runNumber,
           executedAt: new Date().toISOString(),
+          restoredFrom,
           currency: "USD",
           thresholdCents: config.limit,
           requirePaid: config.paid,
@@ -1067,20 +1227,49 @@ R-1031,Summit Studio,1280,paid`;
         const count = results.filter((r) => r.route === "Dispatch").length;
         $("good").textContent = count;
         $("bad").textContent = results.length - count;
+        snapshots.unshift({
+          run: runNumber,
+          text,
+          rules: { ...rules },
+          time: lastReport.executedAt,
+          dispatch: count,
+          review: results.length - count,
+          restoredFrom,
+        });
+        if (snapshots.length > 20) snapshots.pop();
         show("All");
       }
       function reset() {
+        snapshots.length = 0;
+        $("snapshots").replaceChildren();
+        $("csv").value = "";
+        $("file").value = "";
+        $("impactList").replaceChildren();
         raw = null;
         runNumber = 0;
         execute(sample, { limit: 250000, paid: true }, "");
       }
       const badge = (r) =>
         '<span class="badge ' + (r.route === "Review" ? "amber" : "mint") + '">' + r.route + "</span>";
-      function show(which) {
-        filter = which;
-        const view = results.filter(
+      function queue(which) {
+        return results.filter(
           (r) => which === "All" || r.route === which || (which === "Invalid" && r.errors.length),
         );
+      }
+      function show(which) {
+        filter = which;
+        const view = queue(which);
+        const missing = view.filter((r) => r.value === null).length;
+        const total = view.reduce((sum, r) => sum + (r.value ?? 0), 0);
+        $("queueSummary").textContent =
+          view.length +
+          " order" +
+          (view.length === 1 ? "" : "s") +
+          " · " +
+          money(total) +
+          (missing ? " · " + missing + " unpriced" : "");
+        $("downloadCSV").disabled = !view.length;
+        $("csvLabel").textContent = which + " CSV";
         $("tabs").innerHTML = ["All", "Dispatch", "Review", "Invalid"]
           .map(
             (t) =>
@@ -1186,6 +1375,105 @@ R-1031,Summit Studio,1280,paid`;
             : step("Ready for dispatch", "Passed validation and routing rules.")) +
           "</div>";
       }
+      function previewRules() {
+        const limit = cents($("limit").value.trim());
+        $("apply").disabled = !limit;
+        $("error").textContent = "";
+        $("impactList").replaceChildren();
+        if (!limit) {
+          $("impactSummary").textContent =
+            "Enter a positive USD limit with up to nine whole digits and two decimals.";
+          return;
+        }
+        const projected = route(results, { limit, paid: $("policy").value === "paid" });
+        const moved = projected.filter((r, i) => r.route !== results[i].route);
+        const holds = projected.filter((r) => r.route === "Review").length;
+        const movement = moved.reduce((sum, r) => sum + (r.route === "Dispatch" ? r.value : -r.value), 0);
+        $("impactSummary").innerHTML =
+          "<h3>" +
+          moved.length +
+          " route" +
+          (moved.length === 1 ? "" : "s") +
+          " would change</h3><p>" +
+          (projected.length - holds) +
+          " dispatch · " +
+          holds +
+          " review<br>Change in dispatch value " +
+          (movement > 0 ? "+" : "") +
+          money(movement) +
+          "</p>";
+        $("impactList").innerHTML = moved
+          .map((after) => {
+            const before = results[after.record - 1];
+            const reasons = (after.route === "Review" ? after : before).reasons.map((reason) =>
+              reason.startsWith("Amount")
+                ? "At or above " + money(after.route === "Review" ? limit : config.limit)
+                : reason,
+            );
+            return (
+              '<div class="diff row between"><div><strong>' +
+              esc(after.id) +
+              " · " +
+              money(after.value) +
+              "</strong><small>" +
+              esc(after.customer) +
+              '</small></div><div class="row">' +
+              badge(before) +
+              " → " +
+              badge(after) +
+              "</div><small>" +
+              (after.route === "Review" ? "New hold" : "Cleared") +
+              " · " +
+              esc(reasons.join(" · ")) +
+              "</small></div>"
+            );
+          })
+          .join("");
+      }
+      $("limit").oninput = $("policy").onchange = previewRules;
+      $("history").onclick = () => {
+        const list = $("snapshots");
+        list.replaceChildren();
+        for (const snapshot of snapshots) {
+          const { run, text, rules, time, dispatch, review, restoredFrom } = snapshot;
+          const row = document.createElement("div");
+          row.className = "snapshot row between";
+          const info = document.createElement("div");
+          const clock = new Date(time).toLocaleTimeString();
+          info.innerHTML =
+            '<span class="label">Run ' +
+            run +
+            " · " +
+            esc(clock) +
+            (restoredFrom ? " · From run " + restoredFrom : "") +
+            "</span><strong>" +
+            (text === sample ? "Sample" : "Custom") +
+            " · " +
+            dispatch +
+            " dispatch · " +
+            review +
+            " review</strong><small>" +
+            money(rules.limit) +
+            " limit · Payment " +
+            (rules.paid ? "required" : "optional") +
+            "</small>";
+          row.append(info);
+          const action = document.createElement("button");
+          action.className = "compact";
+          action.textContent = run === runNumber ? "Current" : "Restore";
+          action.disabled = run === runNumber;
+          action.setAttribute("aria-label", action.textContent + " run " + run);
+          action.onclick = () => {
+            execute(text, rules, "Restored run " + run, run);
+            $("historyDlg").close();
+          };
+          row.append(action);
+          list.append(row);
+        }
+        $("historyDlg").showModal();
+        $("historyDlg").scrollTop = 0;
+      };
+      $("closeHistory").onclick = () => $("historyDlg").close();
       function openEditor(type) {
         mode = type;
         $("rules").hidden = mode !== "rules";
@@ -1197,6 +1485,7 @@ R-1031,Summit Studio,1280,paid`;
         $("file").value = "";
         $("error").textContent = "";
         $("apply").disabled = false;
+        if (mode === "rules") previewRules();
         $("editor").showModal();
       }
       $("file").onchange = async () => {
@@ -1237,7 +1526,8 @@ R-1031,Summit Studio,1280,paid`;
       $("source").onclick = () => openEditor("source");
       $("edit").onclick = $("branch").onclick = () => openEditor("rules");
       $("reset").onclick = () => {
-        if (raw === sample || confirm("Discard this batch and restore the sample?")) reset();
+        if (snapshots.length === 1 || confirm("Clear all run history and restore the original sample?"))
+          reset();
       };
       $("run").onclick = () => execute(raw, config, "Run complete");
       for (const [id, key] of [
@@ -1249,15 +1539,66 @@ R-1031,Summit Studio,1280,paid`;
           show(key);
           $("tabs").scrollIntoView({ block: "nearest" });
         };
-      $("export").onclick = () => {
-        const url = URL.createObjectURL(
-          new Blob([JSON.stringify(lastReport, null, 2)], { type: "application/json" }),
-        );
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = "relay-run-" + runNumber + ".json";
-        a.click();
+      function download(filename, body, type) {
+        const url = URL.createObjectURL(new Blob([body], { type }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename;
+        link.click();
         setTimeout(() => URL.revokeObjectURL(url), 30000);
+      }
+      $("export").onclick = () =>
+        download(
+          "relay-run-" + runNumber + ".json",
+          JSON.stringify(lastReport, null, 2),
+          "application/json",
+        );
+      // Quote every field. Guard spreadsheet formula prefixes even after hidden characters.
+      function csvCell(value) {
+        let field = String(value)
+          .replace(/[\r\n\u2028\u2029]+/g, " ")
+          .replaceAll("\u0000", "");
+        if (/^[\s\p{Cf}\p{Cc}]*[=+@\-＝＋＠－]/u.test(field)) field = "'" + field;
+        return '"' + field.replaceAll('"', '""') + '"';
+      }
+      $("downloadCSV").onclick = () => {
+        const view = queue(filter);
+        if (!view.length) return;
+        const rows = [
+          [
+            "run",
+            "record",
+            "order_id",
+            "customer",
+            "amount",
+            "payment",
+            "route",
+            "reason",
+            "threshold_usd",
+            "payment_required",
+          ],
+        ];
+        for (const r of view) {
+          const reason = [...r.errors, ...r.reasons].join(" | ") || "Passed validation and routing rules";
+          rows.push([
+            runNumber,
+            r.record,
+            r.id,
+            r.customer,
+            r.amount,
+            r.payment,
+            r.route,
+            reason,
+            (config.limit / 100).toFixed(2),
+            config.paid ? "yes" : "no",
+          ]);
+        }
+        const body = rows.map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
+        download(
+          "relay-" + filter.toLowerCase() + "-" + runNumber + ".csv",
+          body,
+          "text/csv;charset=utf-8",
+        );
       };
       reset();
     </script>
