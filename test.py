@@ -80,6 +80,38 @@ def check_fix(page):
     page.reload()
 
 
+def check_report(page):
+    page.click('[data-category="Invalid"]')
+    page.click("#fix")
+    page.fill("#repair-amount", "450")
+    page.click("#saveFix")
+    page.click("#ready")
+    report = page.context.browser.new_page()
+    report.set_content(download(page, "#report"))
+    assert report.locator("#open article").count() == 3
+    assert "Synthetic sample" in report.inner_text("header")
+    assert "R-1040" in report.inner_text("#edits")
+    assert "Missing → 450" in report.inner_text("#edits")
+    assert "Balanced." in report.inner_text("main")
+    assert "$21,138" in report.inner_text("tbody")
+    assert "Hold unpaid" in report.inner_text("main")
+    report.emulate_media(media="print")
+    assert report.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    report.emulate_media(media="screen")
+    report.set_viewport_size({"width": 320, "height": 740})
+    assert report.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.click("#source")
+    page.fill("#csv", HEADER + 'a,<img src=x>,4500,unpaid')
+    page.click("#apply")
+    report.set_content(download(page, "#report"))
+    assert report.locator("img,script").count() == 0
+    assert "<img src=x>" in report.inner_text("#open")
+    assert "Verify payment" in report.inner_text("#open")
+    assert report.locator("#edits article").count() == 0
+    report.close()
+    page.reload()
+
+
 def check_policy(page):
     assert page.inner_text("#good") == "14"
     assert page.inner_text("#bad") == "4"
@@ -209,6 +241,7 @@ def main():
             Image.open(BytesIO(page.screenshot())).save(ROOT / "preview.webp", quality=92)
         check_triage(page)
         check_fix(page)
+        check_report(page)
         check_policy(page)
         custom = check_import(page)
         check_history(page, custom)

@@ -1013,6 +1013,28 @@
           height: 42px;
         }
       }
+      #report {
+        color: var(--mint);
+        border-color: #395d53;
+      }
+      @media (max-width: 600px) {
+        header > .wrap {
+          padding-block: 10px;
+          gap: 10px;
+        }
+        header > .wrap > div:last-child {
+          width: 100%;
+          display: flex;
+          justify-content: space-between;
+        }
+        header > .wrap > div:last-child button {
+          font-size: 13px;
+          padding-inline: 6px;
+        }
+        header .context {
+          display: block;
+        }
+      }
     </style>
   </head>
   <body>
@@ -1027,6 +1049,8 @@
         >
         <div class="row"
           ><button id="reset" class="ghost"><span data-icon="reset"></span>Reset demo</button
+          ><button id="report" title="Download a printable HTML report"
+            ><span data-icon="file"></span>Report</button
           ><button id="export"><span data-icon="download"></span>Run JSON</button></div
         >
       </div></header
@@ -1347,7 +1371,9 @@ R-1031,Summit Studio,1280,paid`;
         config = rules;
         results = next;
         runNumber++;
+        const sampleBased = text === sample || corrections[0]?.fromSample === true;
         lastReport = {
+          sampleBased,
           run: runNumber,
           executedAt: new Date().toISOString(),
           restoredFrom,
@@ -1366,7 +1392,7 @@ R-1031,Summit Studio,1280,paid`;
           "Run " +
           String(runNumber).padStart(2, "0") +
           "  ·  " +
-          (raw === sample ? "Sample batch" : "Custom batch") +
+          (lastReport.sampleBased ? "Sample batch" : "Custom batch") +
           "  ·  " +
           results.length +
           " orders";
@@ -1644,6 +1670,7 @@ R-1031,Summit Studio,1280,paid`;
             record: editing.record,
             run: runNumber + 1,
             sourceRun: runNumber,
+            fromSample: lastReport.sampleBased,
             before: editing,
             after,
             related,
@@ -1771,7 +1798,7 @@ R-1031,Summit Studio,1280,paid`;
             esc(clock) +
             (restoredFrom ? " · From run " + restoredFrom : "") +
             "</span><strong>" +
-            (text === sample ? "Sample" : "Custom") +
+            (text === sample || snapshot.corrections[0]?.fromSample ? "Sample" : "Custom") +
             " · " +
             dispatch +
             " dispatch · " +
@@ -1876,6 +1903,130 @@ R-1031,Summit Studio,1280,paid`;
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 30000);
       }
+      function buildReport() {
+        const all = totals(results);
+        const dispatch = totals(queue("Dispatch"));
+        const held = queue("Review");
+        const review = totals(held);
+        const balanced =
+          all.amount === dispatch.amount + review.amount &&
+          all.count === dispatch.count + review.count &&
+          all.missing === dispatch.missing + review.missing;
+        const stats = (title, group) =>
+          '<tr><th scope="row">' +
+          title +
+          "</th><td>" +
+          group.count +
+          "</td><td>" +
+          money(group.amount) +
+          "</td><td>" +
+          group.missing +
+          "</td></tr>";
+        const cases = held
+          .map((r) => {
+            const issue = [...r.errors, ...r.reasons].join(" · ");
+            const steps = r.errors.length
+              ? ["Verify the source fields and correct the record."]
+              : [
+                  r.value >= config.limit ? "Request an amount review." : "",
+                  config.paid && r.payment === "unpaid" ? "Verify payment before release." : "",
+                ].filter(Boolean);
+            return (
+              "<article><div><strong>" +
+              esc(r.id || "Missing ID") +
+              "</strong> · " +
+              esc(r.customer || "Missing customer") +
+              "<small>Record " +
+              r.record +
+              " · " +
+              (r.value === null ? "Unpriced" : money(r.value)) +
+              " · " +
+              esc(r.payment || "Unknown payment") +
+              "</small></div><div>" +
+              esc(issue) +
+              "<small>" +
+              steps.join(" ") +
+              "</small></div></article>"
+            );
+          })
+          .join("");
+        const edits = lastReport.corrections
+          .map(
+            (c) =>
+              "<article><div><strong>" +
+              esc(c.after.id) +
+              "</strong> · Record " +
+              c.record +
+              "<small>Run " +
+              c.sourceRun +
+              " → " +
+              c.run +
+              " · " +
+              c.before.route +
+              " → " +
+              c.after.route +
+              "</small></div><div>" +
+              changeText(c) +
+              c.related
+                .map(
+                  (r) =>
+                    "<small>Also rechecked " +
+                    esc(r.id) +
+                    " · Record " +
+                    r.record +
+                    " · " +
+                    r.from +
+                    " → " +
+                    r.to +
+                    "</small>",
+                )
+                .join("") +
+              "</div></article>",
+          )
+          .join("");
+        const source = lastReport.sampleBased ? "Synthetic sample" : "Local batch";
+        return (
+          '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'"><title>Relay · Run ' +
+          runNumber +
+          " report</title><style>" +
+          "html{font:16px/1.5 system-ui,sans-serif;color:#162927;background:#edf3f1}body{box-sizing:border-box;max-width:920px;padding:44px 6%;margin:30px auto;background:white;overflow-wrap:anywhere}header,footer{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}header{font-weight:650;color:#08654b;border-bottom:3px solid;padding-bottom:16px}h1,h2,p{margin:0}h1{font-size:clamp(28px,4vw,45px);letter-spacing:-.045em;margin-top:20px}h2{font-size:21px;letter-spacing:-.03em;margin:26px 0 10px;break-after:avoid}p,small,footer{color:#495d59;font-size:14px}small{display:block;margin:3px 0}table{font-variant-numeric:tabular-nums;border-collapse:collapse;width:100%;margin-bottom:12px}td,th{text-align:right;padding:9px 8px;border-bottom:1px solid #dbe4df}th:first-child{text-align:left}thead{color:#495d59;font-size:14px}tr:last-child{background:#e4f8ef;font-weight:650}article{border-top:1px solid #dbe4df;display:grid;grid-template-columns:40% 1fr;gap:16px;padding:12px 0;break-inside:avoid}footer{border-top:1px solid #738e85;margin-top:26px;padding-top:12px}em{font-style:normal;color:#07604c;font-weight:bold}" +
+          "@media screen and (max-width:580px){body{padding:20px 4%;margin:0}article{grid-template-columns:1fr;gap:4px}th,td{font-size:12px;padding:7px 3px}table{table-layout:fixed}th:nth-child(3){width:30%}}" +
+          "@page{margin:15mm}@media print{html,body{background:white;font-size:10pt;margin:0;padding:0;max-width:none}h1{font-size:25pt;margin-top:12px}h2{font-size:14pt;margin-top:18px}small,p,footer,thead{font-size:9pt}article{padding:8px 0}table,footer{break-inside:avoid}td,th{padding:6px}}" +
+          "</style></head><body><header><span>Relay / Order routing</span><span>" +
+          source +
+          " · Run " +
+          runNumber +
+          "</span></header><main><h1>Order review handoff</h1><p>" +
+          esc(lastReport.executedAt.replace("T", " ").slice(0, 19)) +
+          " UTC" +
+          (lastReport.restoredFrom ? " · Restored from run " + lastReport.restoredFrom : "") +
+          "</p>" +
+          "<h2>Queue reconciliation</h2><table><thead><tr><th>Queue</th><th>Orders</th><th>Known USD</th><th>Unpriced</th></tr></thead><tbody>" +
+          stats("Dispatch", dispatch) +
+          stats("Review", review) +
+          stats("Batch", all) +
+          "</tbody></table><p><em>" +
+          (balanced ? "Balanced." : "Check totals.") +
+          "</em> Known amounts count each source row, including duplicates. Unpriced rows contribute no value.</p>" +
+          "<h2>Active policy</h2><p>Hold invalid records and amounts at or above " +
+          money(config.limit) +
+          ". " +
+          (config.paid ? "Hold unpaid orders." : "Allow unpaid orders if all other checks pass.") +
+          "</p>" +
+          "<h2>Unresolved orders · " +
+          held.length +
+          '</h2><section id="open">' +
+          (cases || "<p>No holds remain.</p>") +
+          "</section>" +
+          "<h2>Record corrections · " +
+          lastReport.corrections.length +
+          '</h2><section id="edits">' +
+          (edits || "<p>No individual corrections in this batch.</p>") +
+          "</section></main><footer><span>Local simulation · No orders sent</span><span>USD · Relay</span></footer></body></html>"
+        );
+      }
+      $("report").onclick = () =>
+        download("relay-report-" + runNumber + ".html", buildReport(), "text/html;charset=utf-8");
       $("export").onclick = () =>
         download(
           "relay-run-" + runNumber + ".json",
